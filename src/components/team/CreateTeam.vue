@@ -20,32 +20,82 @@
                 </div>
             </form>
         </div>
+
+        <ConfirmDialog
+            v-model="showConfirm"
+            :title="confirmCfg.title"
+            :message="confirmCfg.message"
+            :danger="confirmCfg.danger"
+            :single-button="confirmSingleButton"
+            @ok="confirmOk && confirmOk()"
+            @cancel="confirmCancel && confirmCancel()"
+        />
     </main>
 </template>
+
 <script setup>
-    import { reactive } from 'vue'
+    import { reactive, ref } from 'vue'
     import axios from 'axios'
     import { useRouter } from 'vue-router'
-    import { useAuthStore } from '../../stores/auth'
     import { usePopup  } from '../../stores/popup'
+    import ConfirmDialog from '../partials/ConfirmDialog.vue'
 
     const router = useRouter()
-    const authStore = useAuthStore()
-
     const form = reactive({
         name: '',
         description: ''
     })
-
     const { show } = usePopup()
-
     const errors = reactive({})
+    const showConfirm = ref(false)
+    const confirmCfg = ref({ title: '', message: '', danger: false })
+    const confirmSingleButton = ref(false)
+
+    let confirmOk = null
+    let confirmCancel = null
 
     const clearError = (field) => {
         errors[field] = ''
     }
 
+    function ask(message, title = 'Are you sure?', danger = false) {
+        if (showConfirm.value) {
+            confirmCancel?.()
+            confirmOk = null
+            confirmCancel = null
+            showConfirm.value = false
+        }
+
+        confirmSingleButton.value = false
+        confirmCfg.value = { title, message, danger }
+        showConfirm.value = true
+
+        return new Promise(resolve => {
+            confirmOk = () => {
+                showConfirm.value = false
+                confirmSingleButton.value = false
+                confirmOk = null
+                confirmCancel = null
+                resolve(true)
+            }
+
+            confirmCancel = () => {
+                showConfirm.value = false
+                confirmSingleButton.value = false
+                confirmOk = null
+                confirmCancel = null
+                resolve(false)
+            }
+        })
+    }
+
     const create_team = async () => {
+        const ok = await ask('', 'Are you sure you want to create this team?')
+
+        if (!ok) {
+            return
+        }
+
         const formData = new FormData()
         formData.append('name', form.name)
         formData.append('description', form.description)
@@ -71,6 +121,7 @@
         }
     }
 </script>
+
 <style scoped>
     @import '../../assets/styles/forms.css';
 </style>

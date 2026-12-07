@@ -418,6 +418,7 @@
         border-radius: 10px;
         background: #fff;
         font-size: 14px;
+        cursor: pointer;
     }
 
     @media (max-width: 1400px) {

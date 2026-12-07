@@ -161,28 +161,4 @@
 </script>
 <style scoped>
     @import '../../assets/styles/forms.css';
-
-    .task-mobile-sort {
-        display: none;
-    }
-
-    @media (max-width: 1024px) {
-        .task-mobile-sort {
-            display: flex;
-            margin: 0 auto;
-            gap: 10px;
-            width: 90%;
-        }
-
-        .task-mobile-sort select {
-            flex: 1;
-            height: 42px;
-            padding: 5px 12px;
-            width: 50%;
-            border: 1px solid #d7d7d7;
-            border-radius: 10px;
-            background: #fff;
-            font-size: 14px;
-        }
-    }
 </style>
