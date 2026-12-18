@@ -9,7 +9,9 @@
         </div>
 
         <div v-if="authStore.user" class="nav-icons-container nav-right flex items-center gap-3">
-            <button type="button" class="nav_chat_btn" @click="showChat = true">
+            <button type="button" class="nav_chat_btn" :class="{ 'has-unread': chatHasUnread }"
+                :aria-expanded="showChat"
+                @click="showChat = !showChat" >
                 <i class="fa-solid fa-comments"></i>
                 <span v-if="chatHasUnread" class="nav_chat_dot"></span>
             </button>
@@ -49,6 +51,7 @@
         <ChatDrawer
             v-model="showChat"
             @unread="chatHasUnread = $event"
+            @unread-conversations="emit('unread-conversations', $event)" 
             @open-thread="emit('open-thread', $event)"
         />
     </nav>
@@ -63,7 +66,7 @@
 
     const showChat = ref(false)
     const chatHasUnread = ref(false)
-    const emit = defineEmits(['open-thread'])
+    const emit = defineEmits(['open-thread', 'unread-conversations'])
 
     const authStore = useAuthStore()
     const router = useRouter()
@@ -117,34 +120,11 @@
     }
 </script>
 <style>
-    .nav_chat_btn {
-        position: relative;
-        width: 42px;
-        height: 42px;
-        border-radius: 9999px;
-        border: 1px solid #e5e7eb;
-        background: #fff;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        flex: 0 0 42px;
-        cursor: pointer;
-    }
+    
 
-    .nav_chat_btn i { 
-        font-size: 18px;
-        color: #211c84;
-    }
+    
 
-    .nav_chat_dot {
-        position: absolute;
-        top: 6px;
-        right: 6px;
-        width: 10px;
-        height: 10px;
-        border-radius: 9999px;
-        background: #e11;
-    }
+    
 
     .nav-icons-container {
         display: flex;

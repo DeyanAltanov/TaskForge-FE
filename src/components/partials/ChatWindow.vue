@@ -1,546 +1,228 @@
 <template>
-    <div v-if="modelValue" class="cw_root" :class="[{ minimized }, `cw_root_${windowIndex}`]" @click="minimized ? onRestore() : null">
-        <header class="cw_header">
-            <div class="cw_title" @click="onRestore">
-                <span v-if="otherUserName">{{ otherUserName }}</span>
-                <span v-else>Chat</span>
-            </div>
+  <section v-if="modelValue" class="cw_root" :class="[{ minimized }, 'cw_root_' + windowIndex]" :aria-label="title">
+    <header class="cw_header">
+      <button v-if="minimized" type="button" class="cw_title" @click="emit('restore')">{{ title }}</button>
+      <strong v-else class="cw_title">{{ title }}</strong>
+      <div class="cw_tools">
+        <button v-if="!minimized" type="button" aria-label="Minimize chat" @click="emit('minimize')">−</button>
+        <button type="button" aria-label="Close chat" @click="emit('update:modelValue', false)">×</button>
+      </div>
+    </header>
 
-            <div class="cw_actions">
-                <button type="button" class="cw_icon" @click.stop="onMinimize">—</button>
-                <button type="button" class="cw_icon" @click.stop="onClose">×</button>
-            </div>
-        </header>
-
-        <div v-if="!minimized" class="cw_body">
-            <div class="cw_messages" ref="msgScroll">
-                <div v-for="m in messages" :key="m.id" class="cw_msg" :class="{ mine: m.sender_id === meId }">
-                    <div v-if="m.image_url" class="cw_msg_image_wrap">
-                        <img :src="m.image_url" alt="Chat image" class="cw_msg_image" />
-                    </div>
-
-                    <div v-if="m.body" class="cw_msg_body">{{ m.body }}</div>
-
-                    <div class="cw_msg_meta">
-                        <span>{{ fmtTime(m.created_at) }}</span>
-                        <span v-if="m.sender_id === meId">
-                            <span v-if="m.seen_at">seen</span>
-                            <span v-else-if="m.delivered_at">delivered</span>
-                            <span v-else>sent</span>
-                        </span>
-                    </div>
-                </div>
-            </div>
-
-            <div v-if="pastedImage" class="cw_preview_wrap">
-                <div class="cw_preview_card">
-                    <img :src="pastedImage.preview" alt="Pasted image" class="cw_preview_img" />
-                    <button type="button" class="cw_preview_remove" @click="removePastedImage">×</button>
-                </div>
-            </div>
-
-            <form class="cw_input" @submit.prevent="sendMessage">
-                <button type="button" class="cw_btn_icon" @click.stop="triggerFile" title="Attach">
-                    <i class="fa-solid fa-paperclip"></i>
-                </button>
-
-                <input ref="fileInput" type="file" class="cw_file" accept="image/*" @change="onFilePicked"/>
-
-                <button type="button" class="cw_btn_icon" @click.stop="onEmoji" title="Emoji">
-                    <i class="fa-regular fa-face-smile"></i>
-                </button>
-
-                <input v-model="draft" type="text" placeholder="Message…" class="cw_input_box" @paste="handlePaste"/>
-
-                <button type="button" class="cw_btn_icon" @click.stop="onAddPeople" title="Add people">
-                    <i class="fa-solid fa-user-plus"></i>
-                </button>
-
-                <button type="submit" class="cw_send" :disabled="!draft.trim() && !pastedImage?.file">Send</button>
-            </form>
-        </div>
-    </div>
+    <template v-if="!minimized">
+      <div ref="msgScroll" class="cw_messages" role="log" aria-label="Messages">
+        <button v-if="hasOlder" type="button" class="cw_older" :disabled="loading" @click="pull('older')">Load earlier messages</button>
+        <p v-if="!messages.length && !error" class="cw_empty">{{ loading ? 'Loading…' : 'Start the conversation.' }}</p>
+        <article v-for="m in messages" :key="m.id" class="cw_msg" :class="{ mine: isMine(m) }">
+          <img v-if="m.has_image" :src="imageUrl(m.id)" class="cw_image" alt="Image attached to message" loading="lazy">
+          <div v-if="m.body" class="cw_text">{{ m.body }}</div>
+          <div class="cw_meta">
+            <span v-if="otherUser?.group && !isMine(m)">{{ m.sender_name || 'Member' }} · </span>
+            <time :datetime="m.created_at">{{ fmtTime(m.created_at) }}</time>
+            <span v-if="isMine(m) && !otherUser?.group"> · {{ m.seen_at ? 'Seen' : m.delivered_at ? 'Delivered' : 'Sent' }}</span>
+          </div>
+        </article>
+      </div>
+      <p v-if="error" class="cw_error" role="status">{{ error }}</p>
+      <div v-if="attachment" class="cw_attachment">
+        <img :src="attachment.preview" alt="Image to send">
+        <button type="button" @click="removeAttachment">Remove image</button>
+      </div>
+      <div v-if="showEmoji" class="cw_emojis" aria-label="Emoji picker">
+        <button v-for="emoji in emojis" :key="emoji" type="button" @click="addEmoji(emoji)">{{ emoji }}</button>
+      </div>
+      <form class="cw_composer" @submit.prevent="send">
+        <input ref="fileInput" type="file" hidden accept="image/jpeg,image/png,image/webp,image/gif" @change="pick">
+        <button type="button" aria-label="Attach an image" title="Attach an image" @click="fileInput?.click()">📎</button>
+        <button type="button" aria-label="Emoji" :aria-expanded="showEmoji" @click="showEmoji = !showEmoji">☺</button>
+        <input ref="composer" v-model="draft" aria-label="Message" maxlength="2000" autocomplete="off" placeholder="Message…" @paste="paste">
+        <button type="submit" class="cw_send" aria-label="Send message" :disabled="sending || (!draft.trim() && !attachment)">
+            <i class="fa-solid fa-chevron-right"></i>
+        </button>
+      </form>
+    </template>
+  </section>
 </template>
 
 <script setup>
-    import axios from 'axios'
-    import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
-    import { useAuthStore } from '../../stores/auth'
+import axios from 'axios'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { useAuthStore } from '../../stores/auth'
 
-    const props = defineProps({
-        modelValue: {
-            type: Boolean,
-            default: false
-        },
-        conversationId: {
-            type: [Number, String],
-            default: null
-        },
-        otherUser: {
-            type: Object,
-            default: null
-        },
-        minimized: {
-            type: Boolean,
-            default: false
-        },
-        windowIndex: {
-            type: Number,
-            default: 0
-        }
-    })
+const props = defineProps({
+  modelValue: Boolean,
+  conversationId: [Number, String],
+  otherUser: Object,
+  minimized: Boolean,
+  windowIndex: Number,
+})
+const emit = defineEmits(['update:modelValue', 'minimize', 'restore'])
+const auth = useAuthStore()
+const title = computed(() => {
+  const u = props.otherUser
+  return u?.name || [u?.first_name, u?.last_name].filter(Boolean).join(' ') || 'Chat'
+})
+const messages = ref([])
+const draft = ref('')
+const error = ref('')
+const msgScroll = ref(null)
+const composer = ref(null)
+const fileInput = ref(null)
+const attachment = ref(null)
+const loading = ref(false)
+const sending = ref(false)
+const hasOlder = ref(false)
+const showEmoji = ref(false)
+const emojis = ['😀', '🙂', '😂', '👍', '🙌', '❤️', '🔥', '✅']
+const supported = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
+let timer
+let generation = 0
+let lastSeen = 0
 
-    const emit = defineEmits(['update:modelValue', 'minimize', 'restore'])
-    const authStore = useAuthStore()
-    const meId = computed(() => authStore.user?.id ?? null)
-    const messages = ref([])
-    const draft = ref('')
-    const msgScroll = ref(null)
-    const fileInput = ref(null)
-    const pastedImage = ref(null)
+const endpoint = () => '/chat/conversations/' + props.conversationId
+const imageUrl = id => axios.getUri({ url: endpoint() + '/messages/' + id + '/image' })
+const isMine = msg => String(msg.sender_id) === String(auth.user?.id)
 
-    let pollMessagesTimer = null
-    let lastMessageId = 0
+function fmtTime(value) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+}
 
-    const otherUserName = computed(() => {
-        const u = props.otherUser
-        if (!u) return ''
-        const n = `${u.first_name ?? ''} ${u.last_name ?? ''}`.trim()
-        return n || u.name || ''
-    })
+function removeAttachment() {
+  if (attachment.value) URL.revokeObjectURL(attachment.value.preview)
+  attachment.value = null
+}
 
-    function onClose() {
-        emit('update:modelValue', false)
+function attach(file) {
+  if (!file) return
+  if (!supported.has(file.type) || file.size > 4 * 1024 * 1024) {
+    error.value = 'Use a JPEG, PNG, GIF or WebP under 4 MB.'
+    return
+  }
+  removeAttachment()
+  attachment.value = { file, preview: URL.createObjectURL(file) }
+  error.value = ''
+}
+
+function pick(event) {
+  attach(event.target.files?.[0])
+  event.target.value = ''
+}
+
+function paste(event) {
+  const file = [...(event.clipboardData?.files ?? [])].find(item => item.type.startsWith('image/'))
+  if (!file) return
+  event.preventDefault()
+  attach(file)
+}
+
+function addEmoji(emoji) {
+  if ((draft.value + emoji).length <= 2000) draft.value += emoji
+  showEmoji.value = false
+  composer.value?.focus()
+}
+
+function coveredByDrawer() {
+  return window.matchMedia('(max-width: 839px)').matches &&
+    document.body.classList.contains('chat-drawer-open')
+}
+
+async function markSeen(id, token) {
+  if (coveredByDrawer()) return
+  if (props.minimized || document.hidden || !id || id <= lastSeen || token !== generation) return
+  await axios.post(endpoint() + '/seen', { through_id: id })
+  if (token !== generation) return
+  lastSeen = id
+  window.dispatchEvent(new Event('taskforge:chat-updated'))
+}
+
+async function pull(mode = 'new') {
+  if (coveredByDrawer()) return
+  if (loading.value || !props.conversationId || props.minimized || document.hidden) return
+  const token = generation
+  const scroll = msgScroll.value
+  const oldHeight = scroll?.scrollHeight ?? 0
+  const oldTop = scroll?.scrollTop ?? 0
+  const nearBottom = !scroll || oldHeight - oldTop - scroll.clientHeight < 100
+  const first = messages.value[0]?.id
+  const last = messages.value.at(-1)?.id
+  loading.value = true
+  try {
+    const params = mode === 'older' && first ? { before_id: first } : mode === 'new' && last ? { after_id: last } : {}
+    const { data } = await axios.get(endpoint() + '/messages', { params })
+    if (token !== generation) return
+    if (error.value === 'Could not load messages. Retrying…') error.value = ''
+    const received = Array.isArray(data.messages) ? data.messages : []
+    const all = new Map(messages.value.map(m => [m.id, m]))
+    received.forEach(m => all.set(m.id, m))
+    for (const receipt of data.receipts ?? []) {
+      const current = all.get(receipt.id)
+      if (current) Object.assign(current, receipt)
     }
-
-    function onMinimize() {
-        emit('minimize')
+    messages.value = [...all.values()].sort((a, b) => a.id - b.id)
+    if (!last || mode === 'older') hasOlder.value = Boolean(data.has_more)
+    await nextTick()
+    if (token !== generation) return
+    if (scroll && mode === 'older') scroll.scrollTop = oldTop + scroll.scrollHeight - oldHeight
+    else if (scroll && (!last || nearBottom)) scroll.scrollTop = scroll.scrollHeight
+    if ((mode === 'new' && nearBottom) || !last) {
+      await markSeen(messages.value.at(-1)?.id, token)
     }
+  } catch {
+    if (token === generation && !messages.value.length) error.value = 'Could not load messages. Retrying…'
+  } finally {
+    if (token === generation) loading.value = false
+  }
+}
 
-    function onRestore() {
-        if (props.minimized) emit('restore')
-    }
+async function send() {
+  if (!props.conversationId || sending.value || (!draft.value.trim() && !attachment.value)) return
+  const token = generation
+  const body = draft.value
+  const image = attachment.value
+  const form = new FormData()
+  form.append('body', body.trim())
+  if (image) form.append('image', image.file)
+  sending.value = true
+  error.value = ''
+  try {
+    const { data } = await axios.post(endpoint() + '/messages', form)
+    if (token !== generation) return
+    // Do not jump the polling cursor past any earlier incoming messages.
+    if (draft.value === body) draft.value = ''
+    if (attachment.value === image) removeAttachment()
+    if (msgScroll.value) msgScroll.value.scrollTop = msgScroll.value.scrollHeight
+    window.dispatchEvent(new Event('taskforge:chat-updated'))
+    if (data?.message?.id) await pull()
+  } catch (e) {
+    if (token === generation) error.value = e.response?.data?.message || 'Message not sent. Try again.'
+  } finally {
+    if (token === generation) sending.value = false
+  }
+}
 
-    function stopPolling() {
-        if (pollMessagesTimer) clearInterval(pollMessagesTimer)
-        pollMessagesTimer = null
-    }
+watch(() => [props.conversationId, props.modelValue, auth.user?.id], () => {
+  ++generation
+  clearInterval(timer)
+  messages.value = []
+  hasOlder.value = false
+  draft.value = ''
+  removeAttachment()
+  error.value = ''
+  loading.value = false
+  sending.value = false
+  lastSeen = 0
+  if (props.modelValue && props.conversationId && auth.user?.id) {
+    pull()
+    timer = setInterval(pull, 3000)
+  }
+}, { immediate: true })
+watch(() => props.minimized, minimized => { if (!minimized) pull() })
 
-    async function markSeen() {
-        if (!props.conversationId) return
-
-        try {
-            await axios.post(`/chat/conversations/${props.conversationId}/seen`)
-        } catch (e) {}
-    }
-
-    async function fetchMessages() {
-        if (!props.conversationId) return
-
-        const url = lastMessageId
-            ? `/chat/conversations/${props.conversationId}/messages?after_id=${lastMessageId}`
-            : `/chat/conversations/${props.conversationId}/messages`
-
-        const { data } = await axios.get(url)
-        const arr = Array.isArray(data?.messages) ? data.messages : []
-
-        if (arr.length) {
-            messages.value = lastMessageId ? messages.value.concat(arr) : arr
-            lastMessageId = messages.value[messages.value.length - 1]?.id ?? lastMessageId
-            await nextTick()
-            scrollToBottom()
-        }
-    }
-
-    function scrollToBottom() {
-        const el = msgScroll.value
-        if (!el) return
-        el.scrollTop = el.scrollHeight
-    }
-
-    function handlePaste(event) {
-        try {
-            const items = event.clipboardData?.items
-
-            if (!items || !items.length) {
-                return
-            }
-
-            for (const item of items) {
-                if (!item.type.startsWith('image/')) {
-                    continue
-                }
-
-                const file = item.getAsFile()
-
-                if (!file) {
-                    continue
-                }
-
-                event.preventDefault()
-
-                if (pastedImage.value?.preview) {
-                    URL.revokeObjectURL(pastedImage.value.preview)
-                }
-
-                pastedImage.value = {
-                    file,
-                    preview: URL.createObjectURL(file),
-                    name: file.name || 'pasted-image.png'
-                }
-
-                return
-            }
-        } catch (e) {
-            console.error('Paste image error:', e)
-        }
-    }
-
-    function removePastedImage() {
-        try {
-            if (pastedImage.value?.preview) {
-                URL.revokeObjectURL(pastedImage.value.preview)
-            }
-
-            pastedImage.value = null
-        } catch (e) {
-            console.error('Remove pasted image error:', e)
-        }
-    }
-
-    async function sendMessage() {
-        try {
-            const body = draft.value.trim()
-
-            if (!props.conversationId) return
-            if (!body && !pastedImage.value?.file) return
-
-            const formData = new FormData()
-            formData.append('body', body)
-
-            if (pastedImage.value?.file) {
-                formData.append('image', pastedImage.value.file)
-            }
-
-            draft.value = ''
-
-            await axios.post(
-                `/chat/conversations/${props.conversationId}/messages`,
-                formData,
-                {
-                    headers: {
-                        'Content-Type': 'multipart/form-data'
-                    }
-                }
-            )
-
-            removePastedImage()
-
-            await fetchMessages()
-            await markSeen()
-        } catch (e) {
-            console.error('Send message error:', e)
-        }
-    }
-
-    function startPolling() {
-        stopPolling()
-
-        pollMessagesTimer = setInterval(async () => {
-            try {
-                await fetchMessages()
-            } catch (e) {}
-        }, 2000)
-    }
-
-    function onAddPeople() {
-        alert('Add people: TODO')
-    }
-
-    function triggerFile() {
-        fileInput.value?.click()
-    }
-
-    function onFilePicked(e) {
-        try {
-            const f = e.target.files?.[0]
-
-            if (!f) return
-
-            if (!f.type?.startsWith('image/')) {
-                alert('Only images are allowed for now.')
-                e.target.value = ''
-                return
-            }
-
-            if (pastedImage.value?.preview) {
-                URL.revokeObjectURL(pastedImage.value.preview)
-            }
-
-            pastedImage.value = {
-                file: f,
-                preview: URL.createObjectURL(f),
-                name: f.name
-            }
-
-            e.target.value = ''
-        } catch (err) {
-            console.error('File pick error:', err)
-            e.target.value = ''
-        }
-    }
-
-    function onEmoji() {
-        alert('Emoji: TODO')
-    }
-
-    function fmtTime(v) {
-        try {
-            return new Date(v).toLocaleTimeString([], {
-                hour: '2-digit',
-                minute: '2-digit'
-            })
-        } catch (e) {
-            return ''
-        }
-    }
-
-    watch(
-        () => [props.modelValue, props.conversationId],
-        async ([open, cid]) => {
-            stopPolling()
-            messages.value = []
-            draft.value = ''
-            removePastedImage()
-            lastMessageId = 0
-
-            if (!open || !cid) return
-
-            await fetchMessages()
-            await markSeen()
-            startPolling()
-        },
-        {
-            immediate: true
-        }
-    )
-
-    onBeforeUnmount(() => {
-        stopPolling()
-        removePastedImage()
-    })
+onBeforeUnmount(() => {
+  ++generation
+  clearInterval(timer)
+  removeAttachment()
+})
 </script>
-
-<style scoped>
-    .cw_root {
-        position: fixed;
-        right: 20%;
-        bottom: 18px;
-        width: 400px;
-        height: 520px;
-        background: #fff;
-        border: 1px solid #e7e7e7;
-        border-radius: 12px;
-        box-shadow: 0 10px 30px rgba(0,0,0,.12);
-        display: flex;
-        flex-direction: column;
-        z-index: 9996;
-        overflow: hidden;
-    }
-
-    .cw_root_1 {
-        right: 42%;
-    }
-
-    :global(body.chat-drawer-open) .cw_root {
-        right: calc(18px + 360px + 14px);
-    }
-
-    .cw_root.minimized {
-        height: 52px;
-    }
-
-    .cw_header {
-        height: 52px;
-        display:flex;
-        align-items:center;
-        justify-content: space-between;
-        padding: 0 12px;
-        border-bottom: 1px solid #eee;
-        background: #fff;
-    }
-
-    .cw_title {
-        font-weight: 700;
-        cursor: pointer;
-        user-select: none;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        max-width: 260px;
-    }
-
-    .cw_actions {
-        display:flex;
-        gap: 8px;
-    }
-
-    .cw_icon {
-        width: 32px;
-        height: 32px;
-        border-radius: 8px;
-        border: 1px solid #ddd;
-        background: #fff;
-        cursor: pointer;
-        font-size: 18px;
-        line-height: 1;
-    }
-
-    .cw_body {
-        flex:1;
-        display:flex;
-        flex-direction: column;
-        min-height: 0;
-    }
-
-    .cw_toolbtn {
-        width: 36px;
-        height: 36px;
-        border-radius: 10px;
-        border: 1px solid #ddd;
-        background: #fff;
-        cursor:pointer;
-    }
-
-    .cw_file {
-        display:none;
-    }
-
-    .cw_btn_icon {
-        width: 38px;
-        height: 38px;
-        border-radius: 10px;
-        border: 1px solid #ddd;
-        background: #fff;
-        cursor: pointer;
-        display:flex;
-        align-items:center;
-        justify-content:center;
-    }
-
-    .cw_btn_icon:hover {
-        background:#f6f6f6;
-    }
-
-    .cw_messages {
-        flex:1;
-        overflow:auto;
-        padding: 12px;
-        display:flex;
-        flex-direction: column;
-        gap: 8px;
-    }
-
-    .cw_msg {
-        max-width: 85%;
-        padding: 10px 12px;
-        border-radius: 12px;
-        background: #f1f1f1;
-        align-self: flex-start;
-    }
-
-    .cw_msg.mine {
-        background: #dfe7ff;
-        align-self: flex-end;
-    }
-
-    .cw_msg_body {
-        white-space: pre-wrap;
-        word-break: break-word;
-    }
-
-    .cw_msg_image_wrap {
-        margin-bottom: 8px;
-    }
-
-    .cw_msg_image {
-        display: block;
-        max-width: 220px;
-        max-height: 240px;
-        border-radius: 10px;
-    }
-
-    .cw_msg_meta {
-        display:flex;
-        gap: 8px;
-        justify-content: flex-end;
-        font-size: 11px;
-        opacity:.7;
-        margin-top: 4px;
-    }
-
-    .cw_preview_wrap {
-        padding: 10px 12px 0 12px;
-        border-top: 1px solid #eee;
-    }
-
-    .cw_preview_card {
-        position: relative;
-        display: inline-block;
-        max-width: 180px;
-        border: 1px solid #ddd;
-        border-radius: 12px;
-        overflow: hidden;
-        background: #fff;
-    }
-
-    .cw_preview_img {
-        display: block;
-        max-width: 100%;
-        max-height: 160px;
-        object-fit: cover;
-    }
-
-    .cw_preview_remove {
-        position: absolute;
-        top: 6px;
-        right: 6px;
-        width: 24px;
-        height: 24px;
-        border: 0;
-        border-radius: 50%;
-        background: rgba(0,0,0,.65);
-        color: #fff;
-        cursor: pointer;
-        line-height: 1;
-    }
-
-    .cw_input {
-        display:flex;
-        gap: 8px;
-        padding: 10px 12px;
-        border-top: 1px solid #eee;
-        flex-direction: row;
-    }
-
-    .cw_input_box {
-        flex:1;
-        padding: 10px 12px;
-        border: 1px solid #ddd;
-        border-radius: 10px;
-    }
-
-    .cw_send {
-        padding: 10px 12px;
-        border: 0;
-        border-radius: 10px;
-        background: #2b4cff;
-        color: #fff;
-        cursor:pointer;
-    }
-
-    .cw_send:disabled {
-        opacity:.5;
-        cursor:not-allowed;
-    }
-</style>

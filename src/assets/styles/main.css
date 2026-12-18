@@ -241,3 +241,45 @@ main {
     color: white;
     text-decoration: none;
 }
+
+.layout:has(.welcome_video_page) {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    overflow: hidden;
+}
+
+.layout:has(.welcome_video_page) #nav,
+.layout:has(.welcome_video_page) #footer,
+.layout:has(.welcome_video_page) footer {
+    position: relative;
+    flex-shrink: 0;
+}
+
+.layout:has(.welcome_video_page) > .content {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+}
+
+.welcome_video_page {
+    position: relative;
+    flex: 1;
+    width: 100%;
+    overflow: hidden;
+    background: #000;
+}
+
+.welcome_video_page video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}

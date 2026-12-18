@@ -1,14 +1,16 @@
 <template>
   <div v-if="authStore.checked" class="layout">
-    <Nav @open-thread="openThread" />
+    <Nav @open-thread="openThread" @unread-conversations="updateUnread" />
 
     <main class="content">
       <router-view />
     </main>
 
     <div v-if="hiddenChatWindows.length" class="chat_bubbles_stack">
-      <div v-for="win in hiddenChatWindows" :key="win.id" class="chat_bubble_wrap">
-        <button type="button" class="chat_bubble_btn" @click="restoreChatWindow(win.id)">
+      <div v-for="win in hiddenChatWindows" :key="win.id" class="chat_bubble_wrap"
+        :class="{ 'has-unread': unreadConversationIds.has(String(win.conversationId)) }" >
+        <button type="button" class="chat_bubble_btn"
+          :title="[win.otherUser?.first_name, win.otherUser?.last_name].filter(Boolean).join(' ')"  @click="restoreChatWindow(win.id)">
           <img
             v-if="win.otherUser?.profile_picture"
             :src="win.otherUser.profile_picture"
@@ -28,11 +30,13 @@
       </div>
     </div>
 
+    <div v-if="visibleChatWindows.length" class="chat_windows_dock">
     <ChatWindow
       v-for="(win, index) in visibleChatWindows"
       :key="win.id"
       :model-value="true"
       :conversation-id="win.conversationId"
+      :class="{ 'has-unread': unreadConversationIds.has(String(win.conversationId)) }"
       :other-user="win.otherUser"
       :minimized="win.minimized"
       :window-index="index"
@@ -40,6 +44,7 @@
       @minimize="minimizeChatWindow(win.id)"
       @restore="restoreChatWindow(win.id)"
     />
+    </div>
 
     <Footer />
   </div>
@@ -48,7 +53,7 @@
 </template>
 
 <script setup>
-  import { onMounted, ref, computed } from 'vue'
+  import { onMounted, onBeforeUnmount, ref, computed, watch } from 'vue'
   import { useRouter } from 'vue-router'
   import { useAuthStore } from './stores/auth'
   import { usePopup } from './stores/popup'
@@ -62,14 +67,32 @@
   const { popup } = usePopup()
 
   const chatWindows = ref([])
+  const unreadConversationIds = ref(new Set())
+  const chatWindowLimit = ref(window.innerWidth >= 1280 ? 2 : 1)
+
+  function updateUnread(ids) {
+    unreadConversationIds.value = new Set(ids.map(String))
+  }
+
+  function syncChatLayout() {
+    chatWindowLimit.value = window.innerWidth >= 1280 ? 2 : 1
+  }
+
+  watch(() => authStore.user?.id, () => {
+    chatWindows.value = []
+    unreadConversationIds.value = new Set()
+  })
+
+  onMounted(() => window.addEventListener('resize', syncChatLayout))
+  onBeforeUnmount(() => window.removeEventListener('resize', syncChatLayout))
   let chatWindowSeq = 0
 
   const visibleChatWindows = computed(() => {
-    return chatWindows.value.slice(-2)
+    return chatWindows.value.slice(-chatWindowLimit.value)
   })
 
   const hiddenChatWindows = computed(() => {
-    return chatWindows.value.slice(0, -2)
+    return chatWindows.value.slice(0, -chatWindowLimit.value)
   })
 
   function openThread(payload) {
@@ -134,94 +157,3 @@
     })
   })
 </script>
-
-<style scoped>
-  .chat_bubbles_stack {
-    position: fixed;
-    right: 16%;
-    bottom: 24px;
-    display: flex;
-    flex-direction: column-reverse;
-    gap: 10px;
-    z-index: 9997;
-  }
-
-  .chat_bubble_wrap {
-    position: relative;
-    width: 56px;
-    height: 56px;
-  }
-
-  .chat_bubble_btn {
-    width: 56px;
-    height: 56px;
-    border: 0;
-    border-radius: 50%;
-    background: transparent;
-    padding: 0;
-    cursor: pointer;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, .18);
-    overflow: hidden;
-  }
-
-  .chat_bubble_avatar,
-  .chat_bubble_fallback {
-    width: 56px;
-    height: 56px;
-    border-radius: 50%;
-  }
-
-  .chat_bubble_avatar {
-    object-fit: cover;
-    display: block;
-  }
-
-  .chat_bubble_fallback {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: #2b2b2b;
-    color: #fff;
-    font-weight: 700;
-  }
-
-  .chat_bubble_close {
-    position: absolute;
-    top: -2px;
-    right: -2px;
-    width: 20px;
-    height: 20px;
-    border: 0;
-    border-radius: 50%;
-    background: #222;
-    color: #fff;
-    font-size: 14px;
-    line-height: 1;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0;
-  }
-
-  .chat_bubble_tooltip {
-    position: absolute;
-    top: 50%;
-    transform: translateY(-50%);
-    background: #222;
-    color: #fff;
-    padding: 6px 10px;
-    border-radius: 8px;
-    font-size: 12px;
-    line-height: 1.2;
-    white-space: nowrap;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity .18s ease;
-    z-index: 9999;
-  }
-
-  .chat_bubble_wrap:hover .chat_bubble_tooltip {
-    opacity: 1;
-  }
-</style>

@@ -1,7 +1,12 @@
 <template>
-    <main>
-        <div>
-            <h1 class="page_title">Welcome!</h1>
-        </div>
-    </main>
+    <div class="welcome_video_page">
+        <video
+            src="/Taskforge.mp4"
+            autoplay
+            muted
+            loop
+            playsinline
+            preload="auto"
+        ></video>
+    </div>
 </template>
